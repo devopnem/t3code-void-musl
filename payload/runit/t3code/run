@@ -1,0 +1,6 @@
+#!/bin/sh
+exec 2>&1
+export HOME="@TARGET_HOME@"
+export USER="@TARGET_USER@"
+export PATH="@TARGET_HOME@/.local/bin:/usr/local/bin:/usr/bin:/bin"
+exec chpst -u "@TARGET_USER@" "@TARGET_HOME@/.local/bin/t3" serve --port @T3_PORT@

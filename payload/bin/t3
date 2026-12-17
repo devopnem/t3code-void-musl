@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+T3_PREFIX="${T3_PREFIX:-$HOME/.local/share/t3code}"
+NODE_BIN="$T3_PREFIX/runtime/bin/node"
+SERVER_BIN="$T3_PREFIX/app/dist/bin.mjs"
+
+if [[ ! -x "$NODE_BIN" || ! -f "$SERVER_BIN" ]]; then
+  echo "[error] T3 Code runtime not found under $T3_PREFIX" >&2
+  exit 1
+fi
+
+case "${1:-}" in
+  update)
+    echo "Built-in 't3 update' downloads glibc binaries and is disabled on Void musl." >&2
+    echo "Trigger a new GitHub Actions build and re-run ./install.sh from the new release tarball." >&2
+    exit 1
+    ;;
+  service)
+    echo "Void Linux uses runit instead of systemd." >&2
+    echo "Enable the service with: $T3_PREFIX/runit/install-runit-service.sh" >&2
+    echo "Manage with: doas sv status t3code | doas sv restart t3code | doas sv down t3code" >&2
+    exit 1
+    ;;
+esac
+
+export NODE_PATH=""
+exec "$NODE_BIN" --no-global-search-paths "$SERVER_BIN" "$@"

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=T3 Code
+Comment=Control plane for local AI coding agents (Void musl native)
+Exec=@T3_DESKTOP_BIN@
+Icon=t3-code
+Terminal=false
+Categories=Development;IDE;
+StartupWMClass=t3-code

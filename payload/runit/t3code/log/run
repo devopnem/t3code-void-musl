@@ -1,0 +1,2 @@
+#!/bin/sh
+exec chpst -u "@TARGET_USER@" svlogd -tt "@TARGET_HOME@/.local/state/t3code/log"
