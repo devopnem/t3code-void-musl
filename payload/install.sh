@@ -13,17 +13,34 @@ if [[ "${1:-}" == "--no-desktop" ]]; then
   NO_DESKTOP=1
 fi
 
-echo "==> Installing prebuilt T3 Code (Void x86_64-musl) into $T3_PREFIX..."
+if ! command -v node >/dev/null 2>&1; then
+  echo "[error] System 'node' not found. Install it on Void Linux with:" >&2
+  echo "  doas xbps-install -Su nodejs" >&2
+  exit 1
+fi
+
+BUILT_ABI="$(cat "$SCRIPT_DIR/NODE_ABI" 2>/dev/null || true)"
+LOCAL_ABI="$(node -p 'process.versions.modules' 2>/dev/null || true)"
+if [[ -n "$BUILT_ABI" && -n "$LOCAL_ABI" && "$BUILT_ABI" != "$LOCAL_ABI" ]]; then
+  BUILT_VER="$(cat "$SCRIPT_DIR/NODE_VERSION" 2>/dev/null || echo unknown)"
+  echo "[warn] Node.js ABI mismatch: built with ${BUILT_VER} (ABI ${BUILT_ABI}), local is $(node --version) (ABI ${LOCAL_ABI})." >&2
+  echo "[warn] If terminal PTY fails, update Void nodejs with: doas xbps-install -Su nodejs" >&2
+fi
+
+echo "==> Installing prebuilt T3 Code (Void x86_64-musl, system Node.js) into $T3_PREFIX..."
 mkdir -p "$T3_BIN_DIR" "$T3_STATE_DIR"
 rm -rf "$T3_PREFIX"
 mkdir -p "$T3_PREFIX"
 
-cp -a "$SCRIPT_DIR/runtime" "$T3_PREFIX/runtime"
+if [[ -d "$SCRIPT_DIR/runtime" ]]; then
+  cp -a "$SCRIPT_DIR/runtime" "$T3_PREFIX/runtime"
+fi
 cp -a "$SCRIPT_DIR/app" "$T3_PREFIX/app"
 cp -a "$SCRIPT_DIR/uninstall.sh" "$T3_PREFIX/uninstall.sh"
 cp -a "$SCRIPT_DIR/runit" "$T3_PREFIX/runit"
 cp -f "$SCRIPT_DIR/VERSION" "$T3_PREFIX/VERSION" 2>/dev/null || true
 cp -f "$SCRIPT_DIR/NODE_VERSION" "$T3_PREFIX/NODE_VERSION" 2>/dev/null || true
+cp -f "$SCRIPT_DIR/NODE_ABI" "$T3_PREFIX/NODE_ABI" 2>/dev/null || true
 chmod 0755 "$T3_PREFIX/uninstall.sh"
 
 install -m 0755 "$SCRIPT_DIR/bin/t3" "$T3_BIN_DIR/t3"

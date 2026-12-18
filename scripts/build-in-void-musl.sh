@@ -3,82 +3,37 @@ set -eu
 
 export PATH="/usr/libexec/chroot-git:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-echo "==> Updating xbps and installing minimal Void musl build tools..."
+echo "==> Updating xbps and installing Void musl build tools + system nodejs..."
 xbps-install -Suy -c /cache/xbps-cache xbps || true
-PKGS="bash curl tar xz gzip python3 make gcc binutils musl-devel linux-headers pkg-config ca-certificates coreutils findutils"
+PKGS="bash curl tar xz gzip python3 make gcc binutils musl-devel linux-headers pkg-config ca-certificates coreutils findutils nodejs"
 if [ "${WITH_RESOURCE_MONITOR:-false}" = "true" ]; then
   PKGS="$PKGS rust cargo"
 fi
 # shellcheck disable=SC2086
 xbps-install -Sy -c /cache/xbps-cache $PKGS
 
-echo "==> Resolving standalone musl Node.js runtime from unofficial-builds.nodejs.org..."
-NODE_INFO="$(python3 - <<'PY'
+NODE_VER="$(node --version)"
+NODE_ABI="$(node -p 'process.versions.modules')"
+echo "==> Using Void Linux system Node.js: ${NODE_VER} (ABI ${NODE_ABI})"
+
+META_INFO="$(python3 - <<'PY'
 import json
-import re
-import urllib.request
 from pathlib import Path
 
 pkg = json.loads(Path("/src/package.json").read_text(encoding="utf-8"))
-engine = pkg.get("engines", {}).get("node", "")
 pm = pkg.get("packageManager", "pnpm@latest")
-
-m = re.search(r"(\d+)\.(\d+)\.(\d+)", engine)
-want_exact = f"v{m.group(1)}.{m.group(2)}.{m.group(3)}" if m else None
-want_major = int(m.group(1)) if m else None
-
-req = urllib.request.Request(
-    "https://unofficial-builds.nodejs.org/download/release/index.json",
-    headers={"User-Agent": "t3code-void-musl-builder/2.0"},
-)
-with urllib.request.urlopen(req, timeout=30) as resp:
-    index = json.loads(resp.read().decode("utf-8"))
-
-musl_entries = [e for e in index if "linux-x64-musl" in e.get("files", [])]
-chosen = None
-if want_exact:
-    for e in musl_entries:
-        if e["version"] == want_exact:
-            chosen = e["version"]
-            break
-if not chosen and want_major:
-    for e in musl_entries:
-        if e["version"].startswith(f"v{want_major}."):
-            chosen = e["version"]
-            break
-if not chosen:
-    for e in musl_entries:
-        if e.get("lts"):
-            chosen = e["version"]
-            break
-if not chosen and musl_entries:
-    chosen = musl_entries[0]["version"]
-
-assert chosen, "No linux-x64-musl Node.js release found"
-
 srv_pkg = json.loads(Path("/src/apps/server/package.json").read_text(encoding="utf-8"))
 t3_ver = srv_pkg.get("version", "0.0.0")
 pnpm_spec = pm if pm.startswith("pnpm@") else "pnpm@latest"
-print(f"{chosen} {pnpm_spec} {t3_ver}")
+print(f"{pnpm_spec} {t3_ver}")
 PY
 )"
 
-NODE_VER="$(echo "$NODE_INFO" | awk '{print $1}')"
-PNPM_SPEC="$(echo "$NODE_INFO" | awk '{print $2}')"
-T3_VER="$(echo "$NODE_INFO" | awk '{print $3}')"
+PNPM_SPEC="$(echo "$META_INFO" | awk '{print $1}')"
+T3_VER="$(echo "$META_INFO" | awk '{print $2}')"
+echo "==> Package manager: ${PNPM_SPEC} | T3 Code version: ${T3_VER}"
 
-echo "==> Selected Node.js musl: $NODE_VER | Package manager: $PNPM_SPEC | T3 version: $T3_VER"
-
-mkdir -p /opt/node-musl
-NODE_TARBALL="node-${NODE_VER}-linux-x64-musl.tar.xz"
-curl -fsSL "https://unofficial-builds.nodejs.org/download/release/${NODE_VER}/${NODE_TARBALL}" \
-  | tar -xJ --strip-components=1 -C /opt/node-musl
-
-export PATH="/opt/node-musl/bin:$PATH"
-node --version
-ldd /opt/node-musl/bin/node || true
-
-echo "==> Installing $PNPM_SPEC..."
+echo "==> Installing ${PNPM_SPEC}..."
 npm install -g "$PNPM_SPEC"
 pnpm --version
 
@@ -87,8 +42,11 @@ export npm_config_foreground_scripts=true
 export PYTHON="/usr/bin/python3"
 export CI=true
 
-echo "==> Installing dependencies and compiling native node-pty for x86_64-musl..."
-pnpm install --store-dir /cache/pnpm-store --config.manage-package-manager-versions=false
+echo "==> Installing dependencies and compiling native node-pty against Void system Node.js..."
+pnpm install \
+  --store-dir /cache/pnpm-store \
+  --config.manage-package-manager-versions=false \
+  --config.engine-strict=false
 
 echo "==> Building T3 Code server and web client..."
 # Current upstream has no `build` npm script in apps/server (`t3`): that name
@@ -126,13 +84,9 @@ test -f /src/apps/server/dist/bin.mjs || {
 BUNDLE_NAME="t3code-void-musl-${T3_VER}-x86_64"
 STAGE="/tmp/stage/${BUNDLE_NAME}"
 rm -rf /tmp/stage
-mkdir -p "${STAGE}/runtime/bin" "${STAGE}/app"
+mkdir -p "${STAGE}/app"
 
-echo "==> Staging standalone musl bundle into ${STAGE}..."
-cp -a /opt/node-musl/bin/node "${STAGE}/runtime/bin/node"
-chmod 0755 "${STAGE}/runtime/bin/node"
-
-# Deploy pruned production server package (includes compiled node-pty)
+echo "==> Staging Void x86_64-musl bundle into ${STAGE} (system Node.js, no bundled node)..."
 if pnpm --filter t3 --prod deploy --legacy "${STAGE}/app"; then
   echo "==> pnpm deploy succeeded."
 else
@@ -154,6 +108,61 @@ if [ -f /src/native/resource-monitor/target/release/resource-monitor ]; then
   chmod 0755 "${STAGE}/runtime/bin/resource-monitor"
 fi
 
+echo "==> Pruning non-Void-x86_64-musl files, source maps, build objects, and bloat..."
+BEFORE_SIZE="$(du -sh "${STAGE}/app" | awk '{print $1}')"
+
+# 1. Remove source maps everywhere (dist + node_modules)
+find "${STAGE}/app" -type f \( -name '*.map' -o -name '*.tsbuildinfo' \) -delete
+
+# 2. Remove non-Linux / non-x64 / glibc-only platform directories and binaries inside node_modules
+if [ -d "${STAGE}/app/node_modules" ]; then
+  # Remove directories for Windows, macOS, BSD, Android, iOS, ARM, 32-bit, other arches, and glibc-only Linux
+  find "${STAGE}/app/node_modules" -depth -type d \( \
+    -iname '*win32*' -o -iname '*windows*' -o -iname '*darwin*' -o -iname '*macos*' \
+    -o -iname '*freebsd*' -o -iname '*openbsd*' -o -iname '*netbsd*' -o -iname '*sunos*' \
+    -o -iname '*android*' -o -iname '*ios*' -o -iname '*cygwin*' \
+    -o -iname '*arm64*' -o -iname '*armv7*' -o -iname '*armhf*' -o -iname '*linux-arm*' \
+    -o -iname '*ia32*' -o -iname '*ppc64*' -o -iname '*s390x*' -o -iname '*riscv64*' \
+    -o -iname '*loong64*' -o -iname '*mips*' \
+    -o -iname '*linux-x64-gnu*' -o -iname '*linux-x64-glibc*' \
+  \) -exec rm -rf {} +
+
+  # Remove Windows/macOS executables, libraries, and native build intermediates
+  find "${STAGE}/app/node_modules" -type f \( \
+    -iname '*.exe' -o -iname '*.dll' -o -iname '*.pdb' -o -iname '*.lib' -o -iname '*.exp' \
+    -o -iname '*.dylib' -o -iname '*.bat' -o -iname '*.cmd' -o -iname '*.ps1' \
+    -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' \
+    -o -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.h' -o -name '*.hpp' \
+    -o -name '*.o' -o -name '*.a' -o -name '*.gyp' -o -name '*.gypi' \
+    -o -name '*.md' -o -name '*.markdown' -o -name '*.rst' \
+    -o -name 'Makefile' -o -name '*.mk' -o -name '*.bak' \
+  \) -delete
+
+  # Remove intermediate node-gyp object trees, tests, docs, and examples
+  find "${STAGE}/app/node_modules" -depth -type d \( \
+    -name 'obj.target' -o -name '.deps' \
+    -o -name 'test' -o -name 'tests' -o -name '__tests__' \
+    -o -name 'docs' -o -name 'doc' -o -name 'example' -o -name 'examples' \
+    -o -name '.github' -o -name 'benchmark' -o -name 'benchmarks' \
+  \) -exec rm -rf {} +
+
+  # Remove broken symlinks left behind after pruning
+  find "${STAGE}/app/node_modules" -xtype l -delete 2>/dev/null || true
+
+  # Remove empty directories
+  find "${STAGE}/app/node_modules" -depth -type d -empty -delete 2>/dev/null || true
+fi
+
+# 3. Strip ELF debug symbols from compiled native binaries (.node / resource-monitor)
+find "${STAGE}" -type f \( -name '*.node' -o -name 'resource-monitor' \) \
+  -exec strip --strip-unneeded {} + 2>/dev/null || true
+
+AFTER_SIZE="$(du -sh "${STAGE}/app" | awk '{print $1}')"
+echo "==> Stage size: ${BEFORE_SIZE} -> ${AFTER_SIZE}"
+echo "==> Top 15 largest items remaining in staged app:"
+du -sh "${STAGE}/app"/* "${STAGE}/app/node_modules"/* "${STAGE}/app/node_modules"/.pnpm/* 2>/dev/null \
+  | sort -hr | head -n 15 || true
+
 # Copy local installer, wrappers, GNOME desktop entry, and Void runit service files
 cp -a /work/payload/. "${STAGE}/"
 chmod 0755 "${STAGE}/install.sh" "${STAGE}/uninstall.sh" \
@@ -163,19 +172,21 @@ chmod 0755 "${STAGE}/install.sh" "${STAGE}/uninstall.sh" \
 
 printf '%s\n' "$T3_VER" > "${STAGE}/VERSION"
 printf '%s\n' "$NODE_VER" > "${STAGE}/NODE_VERSION"
+printf '%s\n' "$NODE_ABI" > "${STAGE}/NODE_ABI"
 
-echo "==> Running isolated Void musl smoke test..."
-SMOKE_OUT="$(NODE_PATH="" "${STAGE}/runtime/bin/node" --no-global-search-paths "${STAGE}/app/dist/bin.mjs" --version 2>&1)"
+echo "==> Running isolated Void musl smoke test with system Node.js..."
+SMOKE_OUT="$(NODE_PATH="" node --no-global-search-paths "${STAGE}/app/dist/bin.mjs" --version 2>&1)"
 echo "Smoke test output: $SMOKE_OUT"
 
-TARBALL="${BUNDLE_NAME}.tar.gz"
-echo "==> Packaging /out/${TARBALL}..."
-tar -czf "/out/${TARBALL}" -C /tmp/stage "${BUNDLE_NAME}"
+TARBALL="${BUNDLE_NAME}.tar.xz"
+echo "==> Packaging /out/${TARBALL} with xz -9 -T0..."
+XZ_OPT="-9 -T0" tar -cJf "/out/${TARBALL}" -C /tmp/stage "${BUNDLE_NAME}"
 (cd /out && sha256sum "${TARBALL}" > SHA256SUMS.txt)
 
 cat > /out/metadata.env <<EOF
 version=${T3_VER}
 node_version=${NODE_VER}
+node_abi=${NODE_ABI}
 bundle_name=${BUNDLE_NAME}
 tarball=${TARBALL}
 EOF

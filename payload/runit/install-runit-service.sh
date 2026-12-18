@@ -42,6 +42,7 @@ sed \
 sed \
   -e "s|@TARGET_USER@|$TARGET_USER|g" \
   -e "s|@TARGET_HOME@|$TARGET_HOME|g" \
+  -e "s|@T3_PORT@|$T3_PORT|g" \
   "$SCRIPT_DIR/t3code/log/run" > "$TMP_DIR/log_run"
 
 echo "==> Installing Void runit service /etc/sv/t3code for user '$TARGET_USER' (port $T3_PORT)..."

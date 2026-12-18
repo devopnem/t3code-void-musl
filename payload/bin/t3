@@ -2,11 +2,17 @@
 set -euo pipefail
 
 T3_PREFIX="${T3_PREFIX:-$HOME/.local/share/t3code}"
-NODE_BIN="$T3_PREFIX/runtime/bin/node"
 SERVER_BIN="$T3_PREFIX/app/dist/bin.mjs"
+NODE_BIN="${T3_NODE_BIN:-$(command -v node || true)}"
 
-if [[ ! -x "$NODE_BIN" || ! -f "$SERVER_BIN" ]]; then
-  echo "[error] T3 Code runtime not found under $T3_PREFIX" >&2
+if [[ -z "$NODE_BIN" || ! -x "$NODE_BIN" ]]; then
+  echo "[error] System 'node' not found. Install it on Void Linux with:" >&2
+  echo "  doas xbps-install -Su nodejs" >&2
+  exit 1
+fi
+
+if [[ ! -f "$SERVER_BIN" ]]; then
+  echo "[error] T3 Code server not found at $SERVER_BIN" >&2
   exit 1
 fi
 

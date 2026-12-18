@@ -41,9 +41,9 @@ jobs:
           path: |
             ci-cache/pnpm-store
             ci-cache/xbps-cache
-          key: void-musl-t3-${{ hashFiles('t3code-src/pnpm-lock.yaml') }}
+          key: void-musl-t3-v21-${{ hashFiles('t3code-src/pnpm-lock.yaml') }}
           restore-keys: |
-            void-musl-t3-
+            void-musl-t3-v21-
 
       - name: Prepare output and cache directories
         run: |
@@ -63,8 +63,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: t3code-void-musl-${{ steps.meta.outputs.version }}-x86_64
+          compression-level: 0
           path: |
-            out/t3code-void-musl-*.tar.gz
+            out/t3code-void-musl-*.tar.xz
             out/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -75,19 +76,19 @@ jobs:
           tag_name: v${{ steps.meta.outputs.version }}-musl-${{ github.run_number }}
           name: T3 Code ${{ steps.meta.outputs.version }} (Void x86_64-musl)
           body: |
-            Prebuilt native **Void Linux `x86_64-musl`** bundle for `pingdotgg/t3code` (`${{ inputs.t3_ref }}` @ `${{ env.T3_SHA }}`).
+            Slim native **Void Linux `x86_64-musl`** bundle for `pingdotgg/t3code` (`${{ inputs.t3_ref }}` @ `${{ env.T3_SHA }}`).
 
-            - Node.js musl runtime: `${{ steps.meta.outputs.node_version }}`
-            - Native `node-pty` compiled against Void Linux `x86_64-musl`
+            - Built against Void Linux system `nodejs`: `${{ steps.meta.outputs.node_version }}` (ABI `${{ steps.meta.outputs.node_abi }}`)
+            - Native `node-pty` compiled for `x86_64-musl` (Windows/macOS/ARM/glibc files stripped)
             - Verified standalone smoke test (`--version`) inside `void-buildroot-musl`
 
             ### Install on Void Linux musl
             ```sh
-            tar -xzf ${{ steps.meta.outputs.tarball }}
+            tar -xJf ${{ steps.meta.outputs.tarball }}
             cd ${{ steps.meta.outputs.bundle_name }}
             ./install.sh
             ```
           files: |
-            out/t3code-void-musl-*.tar.gz
+            out/t3code-void-musl-*.tar.xz
             out/SHA256SUMS.txt
           fail_on_unmatched_files: true
