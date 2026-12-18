@@ -91,9 +91,24 @@ echo "==> Installing dependencies and compiling native node-pty for x86_64-musl.
 pnpm install --store-dir /cache/pnpm-store --config.manage-package-manager-versions=false
 
 echo "==> Building T3 Code server and web client..."
-pnpm --filter t3... build
-if [ ! -d /src/apps/web/dist ]; then
-  pnpm --filter @t3tools/web... build || true
+# Current upstream has no `build` npm script in apps/server (`t3`): that name
+# now exists only as a vite-plus task (apps/server/vite.config.ts ->
+# scripts/cli.ts build). `pnpm --filter t3... build` therefore silently
+# builds only dependencies that still have a `build` script (i.e. the web
+# app, whose Rolldown direct-eval warning from speech-rule-engine is just a
+# warning) and never produces apps/server/dist/bin.mjs. Build the web app,
+# then the server bundle (`vp pack` via `build:bundle`), explicitly.
+# The staging steps below copy apps/web/dist into dist/client, as upstream's
+# cli.ts build does.
+if node -e "process.exit(require('/src/apps/server/package.json').scripts['build:bundle'] ? 0 : 1)"; then
+  pnpm --filter @t3tools/web build
+  pnpm --filter t3 build:bundle
+else
+  # Older upstream refs: server still has a plain `build` script.
+  pnpm --filter t3... build
+  if [ ! -d /src/apps/web/dist ]; then
+    pnpm --filter @t3tools/web... build || true
+  fi
 fi
 
 if [ "${WITH_RESOURCE_MONITOR:-false}" = "true" ] && command -v cargo >/dev/null 2>&1; then
@@ -103,6 +118,8 @@ fi
 
 test -f /src/apps/server/dist/bin.mjs || {
   echo "[error] /src/apps/server/dist/bin.mjs was not produced" >&2
+  ls -la /src/apps/server/dist 2>&1 >&2 || true
+  ls -la /src/apps/web/dist 2>&1 >&2 || true
   exit 1
 }
 
